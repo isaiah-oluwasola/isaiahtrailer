@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tunix Anime Trailer</title>
+<style>
+  :root{ --bg:#0f1724; --card:#0b1320; --muted:#94a3b8; --accent:#60a5fa; --text:#e6eef8; }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,Segoe UI,Arial,sans-serif;background:linear-gradient(180deg,#071024 0%,#081426 100%);color:var(--text)}
+  .wrap{max-width:1100px;margin:28px auto;padding:20px}
+  header{display:flex;align-items:center;gap:16px}
+  h1{margin:0;font-size:20px}
+  .search{margin-top:18px;display:flex;gap:8px}
+  input[type="search"]{flex:1;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.06);background:#071126;color:var(--text)}
+  button{padding:10px 14px;border-radius:10px;border:0;background:var(--accent);color:#012;cursor:pointer;font-weight:600}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:18px}
+  .card{background:var(--card);border-radius:12px;padding:10px;border:1px solid rgba(255,255,255,0.03);display:flex;flex-direction:column;gap:8px}
+  img.cover{width:100%;border-radius:8px;object-fit:cover;height:300px}
+  .title{font-weight:700}
+  .meta{font-size:13px;color:var(--muted)}
+  .syn{font-size:13px;color:var(--muted);max-height:90px;overflow:hidden}
+  .actions{display:flex;gap:8px;margin-top:auto}
+  .small{padding:8px 10px;font-size:13px;border-radius:8px;border:0;cursor:pointer}
+  .trailerBtn{background:#0ea5a4;color:#012}
+  .watchLocal{background:#7c3aed;color:#fff}
+  .playerWrap{margin-top:20px;background:rgba(0,0,0,0.25);padding:12px;border-radius:12px}
+  .video{width:100%;max-height:560px;border-radius:8px;background:#000}
+  .notice{font-size:13px;color:#fca5a5;margin-top:10px}
+  footer{margin-top:28px;color:var(--muted);font-size:13px}
+  @media (max-width:700px){ .grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))} img.cover{height:180px} }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div style="width:44px;height:44px;border-radius:10px;background:linear-gradient(90deg,#60a5fa,#7c3aed)"></div>
+      <div>
+        <h1>Tunix Anime Trailer</h1>
+        <div style="color:var(--muted);font-size:13px">Search anime metadata (AniList) and play trailers (YouTube) or local files.</div>
+      </div>
+    </header>
+
+    <div class="search">
+      <input id="q" type="search" placeholder="Search anime title (e.g., 'Naruto', 'One Piece')" />
+      <button id="searchBtn">Search</button>
+      <button id="popularBtn" title="Example: popular shows">Popular</button>
+    </div>
+
+    <div id="results" class="grid" aria-live="polite"></div>
+
+    <div class="playerWrap">
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <label style="font-weight:600">Trailer / Video Player</label>
+        <input id="ytInput" placeholder="Paste YouTube video ID (e.g., dQw4w9WgXcQ) or click 'Play Trailer' on a card" style="padding:8px;border-radius:8px;background:#071126;border:1px solid rgba(255,255,255,0.04);color:var(--text)" />
+        <button id="playYt" class="small" style="background:#ef4444;color:#fff">Play YouTube</button>
+
+        <label style="margin-left:8px">Or upload a local MP4:</label>
+        <input id="localFile" type="file" accept="video/mp4" />
+        <button id="clearLocal" class="small" style="background:#374151;color:#fff">Clear File</button>
+      </div>
+
+      <div id="videoHolder" style="margin-top:12px">
+        <!-- YouTube iframe or <video> element will be inserted here -->
+      </div>
+
+      <div class="notice">
+        Note: This demo only plays trailers (YouTube) or MP4 files you provide. It does not link to or stream copyrighted shows you don't own.
+      </div>
+    </div>
+
+    <footer>
+      Built with AniList GraphQL (public) for metadata, and YouTube embeds for trailers. For a production streaming site you must license content from rights holders or use official distributor APIs.
+    </footer>
+  </div>
+
+<script>
+/*
+  HOW THIS WORKS (legal & safe):
+  - Searches AniList's public GraphQL API for anime metadata.
+  - For each anime we get: title, cover image, description, and trailer (if available).
+  - Trailer info from AniList often includes YouTube id -> we embed that.
+  - Local uploads: users can play MP4 files they own.
+  - DO NOT use this to link to pirated sources. For licensed streaming use official APIs (Crunchyroll, Funimation, Netflix etc.)
+*/
+
+const RESULTS = document.getElementById('results');
+const Q = document.getElementById('q');
+const SEARCH_BTN = document.getElementById('searchBtn');
+const POPULAR_BTN = document.getElementById('popularBtn');
+
+const PLAY_YT_BTN = document.getElementById('playYt');
+const YT_INPUT = document.getElementById('ytInput');
+const VIDEO_HOLDER = document.getElementById('videoHolder');
+const LOCAL_FILE = document.getElementById('localFile');
+const CLEAR_LOCAL = document.getElementById('clearLocal');
+
+const ANILIST_GRAPHQL = 'https://graphql.anilist.co';
+
+async function anilistQuery(query, variables = {}) {
+  const res = await fetch(ANILIST_GRAPHQL, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({query, variables})
+  });
+  if (!res.ok) throw new Error('AniList request failed');
+  return res.json();
+}
+
+const SEARCH_QUERY = `
+query ($search: String, $page:Int, $perPage:Int) {
+  Page(page: $page, perPage: $perPage) {
+    media(search: $search, type: ANIME, sort: POPULARITY_DESC) {
+      id
+      title { romaji english native }
+      description(asHtml: false)
+      episodes
+      season
+      coverImage { large medium color }
+      averageScore
+      siteUrl
+      trailer { id site thumbnail }
+    }
+  }
+}`;
+
+async function searchAnimes(searchText = '', page=1, per=12) {
+  RESULTS.innerHTML = '<div style="grid-column:1/-1;color:var(--muted);padding:12px">Loading…</div>';
+  try {
+    const resp = await anilistQuery(SEARCH_QUERY, {search: searchText || null, page, perPage: per});
+    const items = resp.data.Page.media;
+    renderResults(items);
+  } catch (err) {
+    RESULTS.innerHTML = `<div style="grid-column:1/-1;color:#fca5a5;padding:12px">Search failed — ${err.message}</div>`;
+    console.error(err);
+  }
+}
+
+function shortText(txt, len=160){ if(!txt) return ''; return txt.length>len ? txt.slice(0,len).trim()+'…' : txt; }
+
+function renderResults(items) {
+  if(!items || items.length===0){
+    RESULTS.innerHTML = '<div style="grid-column:1/-1;color:var(--muted);padding:12px">No results.</div>';
+    return;
+  }
+  RESULTS.innerHTML = '';
+  for(const m of items) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    const title = m.title.english || m.title.romaji || m.title.native || 'Untitled';
+    const cover = m.coverImage?.large || m.coverImage?.medium || '';
+    const desc = (m.description || '').replace(/<[^>]*>/g,'');
+    el.innerHTML = `
+      <img class="cover" loading="lazy" src="${cover}" alt="${escapeHtml(title)} cover" />
+      <div class="title">${escapeHtml(title)}</div>
+      <div class="meta">Episodes: ${m.episodes || '—'} · Score: ${m.averageScore || '—'}</div>
+      <div class="syn">${escapeHtml(shortText(desc, 220))}</div>
+      <div class="actions" style="margin-top:8px">
+        <button class="small trailerBtn" data-trailer="${m.trailer?.id || ''}" title="Play trailer">Play Trailer</button>
+        <a class="small" href="${m.siteUrl}" target="_blank" rel="noopener" style="background:#0b1220;color:var(--accent)">Open AniList</a>
+        <button class="small watchLocal" data-title="${escapeHtml(title)}">Play Local File</button>
+      </div>
+    `;
+    // Attach handlers
+    el.querySelector('.trailerBtn').addEventListener('click', (e)=>{
+      const id = e.currentTarget.getAttribute('data-trailer');
+      if(!id){ alert('No trailer found for this entry.'); return; }
+      playYouTube(id);
+      YT_INPUT.value = id;
+    });
+    el.querySelector('.watchLocal').addEventListener('click', ()=> {
+      // Scroll to player and focus upload
+      LOCAL_FILE.scrollIntoView({behavior:'smooth',block:'center'});
+      alert('Choose an MP4 file you own to play in the local player.');
+    });
+    RESULTS.appendChild(el);
+  }
+}
+
+function escapeHtml(s){ return String(s||'').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+SEARCH_BTN.addEventListener('click', ()=> searchAnimes(Q.value.trim()));
+Q.addEventListener('keydown', (e)=>{ if(e.key==='Enter') searchAnimes(Q.value.trim()); });
+
+// A small "popular" quick search
+POPULAR_BTN.addEventListener('click', ()=> searchAnimes(''));
+
+// YouTube embed player
+function playYouTube(videoId){
+  // sanitize id (basic)
+  const id = String(videoId||'').trim().split(/[?&]/)[0];
+  if(!id){ alert('YouTube ID is empty'); return; }
+  VIDEO_HOLDER.innerHTML = `
+    <iframe class="video" src="https://www.youtube.com/embed/${encodeURIComponent(id)}?autoplay=1" title="YouTube trailer" frameborder="0" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+  `;
+}
+
+// Play from URL typed in input (assumed to be YouTube id)
+PLAY_YT_BTN.addEventListener('click', ()=> {
+  const val = YT_INPUT.value.trim();
+  if(!val) return alert('Paste a YouTube video id (not full url).');
+  playYouTube(val);
+});
+
+// Local file handling
+LOCAL_FILE.addEventListener('change', (e)=>{
+  const f = e.target.files[0];
+  if(!f) return;
+  if(f.type !== 'video/mp4') {
+    alert('Please select an MP4 file.');
+    e.target.value = '';
+    return;
+  }
+  const url = URL.createObjectURL(f);
+  VIDEO_HOLDER.innerHTML = `<video class="video" controls autoplay src="${url}"></video>`;
+});
+
+CLEAR_LOCAL.addEventListener('click', ()=>{
+  LOCAL_FILE.value = '';
+  VIDEO_HOLDER.innerHTML = '';
+  YT_INPUT.value = '';
+});
+
+// Initial example search
+searchAnimes('Attack on Titan', 1, 8);
+</script>
+</body>
+</html>
